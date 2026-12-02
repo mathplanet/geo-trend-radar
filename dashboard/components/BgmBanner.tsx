@@ -40,36 +40,19 @@ function PauseIcon({ className = "h-4 w-4" }: { className?: string }) {
   );
 }
 
-/** 브라우저는 소리 있는 오디오의 완전 자동재생을 막는다 - 음소거 autoplay로 먼저 걸어두고,
- * 사용자가 페이지 아무 곳이나 처음 클릭/키 입력하는 순간(정책이 허용하는 "사용자 상호작용")에
- * 음소거를 풀어서 "들어오면 바로 재생되는" 느낌에 가장 가깝게 흉내낸다. */
+/** 재생 버튼을 누르기 전까지는 재생하지 않는다 - 접속 즉시 소리가 나지 않도록
+ * autoplay/자동 음소거 해제 없이 볼륨만 미리 맞춰둔다. */
 export default function BgmBanner() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [playing, setPlaying] = useState(true);
+  const [playing, setPlaying] = useState(false);
   const [volume, setVolume] = useState(DEFAULT_VOLUME);
 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
     audio.volume = DEFAULT_VOLUME / 100;
-
-    audio.play().catch(() => {
-      // 음소거 autoplay도 막히는 환경(드묾) - 수동 재생 버튼으로 대체되니 무시.
-    });
-
-    const unmuteOnFirstInteraction = () => {
-      audio.muted = false;
-      audio.play().catch(() => {});
-    };
-
-    window.addEventListener("pointerdown", unmuteOnFirstInteraction, { once: true });
-    window.addEventListener("keydown", unmuteOnFirstInteraction, { once: true });
-    return () => {
-      window.removeEventListener("pointerdown", unmuteOnFirstInteraction);
-      window.removeEventListener("keydown", unmuteOnFirstInteraction);
-    };
   }, []);
 
   useEffect(() => {
@@ -107,7 +90,7 @@ export default function BgmBanner() {
 
   return (
     <div ref={panelRef} className="relative">
-      <audio ref={audioRef} src="/api/bgm" loop muted autoPlay />
+      <audio ref={audioRef} src="/api/bgm" loop />
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}

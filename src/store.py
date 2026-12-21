@@ -193,6 +193,26 @@ def current_week_range(grace_hours=12):
     return monday, sunday
 
 
+def recent_cluster_labels(items, exclude_ids, weeks=6):
+    """최근 N주 동안 실제로 쓰인 클러스터 라벨(ko->en) 목록. build_clusters()가 이번 주
+    재배정 시 참고해서 같은 주제에 매번 새 표현을 짓지 않고 기존 라벨을 재사용하게 한다
+    (그래야 /stats의 "지속되는 주제"가 문구 차이로 끊기지 않고 누적됨).
+    exclude_ids: 이번 주 재배정 대상 글 id - 자기 자신의 기존 라벨을 "참고용 기존 라벨"로
+    되먹이면 의미가 없으므로 제외."""
+    cutoff = datetime.now(timezone.utc) - timedelta(weeks=weeks)
+    labels = {}
+    for item in items:
+        if item["id"] in exclude_ids or not item.get("cluster"):
+            continue
+        ts = item.get("published_at") or item.get("collected_at")
+        if not ts:
+            continue
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        if dt >= cutoff:
+            labels[item["cluster"]] = item.get("cluster_en")
+    return labels
+
+
 def within_current_week(item):
     """다이제스트에 다른 주의 글이 섞이는 것을 막기 위한 엄격한 필터.
     --days 롤링 윈도우는 정확한 주 경계와 어긋날 수 있어(예: --days 30으로 재실행하면

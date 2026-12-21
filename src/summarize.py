@@ -19,6 +19,7 @@ import anthropic
 
 from store import (
     fetch_all_items,
+    recent_cluster_labels,
     update_item_cluster,
     update_item_summary,
     upsert_digest,
@@ -150,10 +151,14 @@ JSON으로만 답하세요:
 CLUSTER_STORY_SECTION_KEYS = ["what_happened", "confirmed_scope", "seo_geo_impact", "weekly_check"]
 
 CLUSTER_SYSTEM = """당신은 GEO/SEO 트렌드 리포트의 편집자입니다.
-아래는 이번 주 관련 글 전체 목록(id·제목·요약)입니다.
+아래는 이번 주 관련 글 전체 목록(id·제목·요약)이고, 있다면 최근 몇 주간 실제로 쓰인 기존
+소제목 목록도 같이 주어집니다.
 서로 비슷한 주제의 글들을 묶을 수 있는 소제목(클러스터) 5~10개를 정의하고, 모든 글을 그중 하나에 배정하세요.
 
 - 내용이 비슷한 글은 반드시 같은 클러스터로 묶어서, 거의 같은 뜻의 소제목이 여러 개 생기지 않게 하세요.
+- 기존 소제목 목록 중 이번 주 글과 같은 주제가 있으면, 표현만 다른 새 라벨을 짓지 말고 그
+  기존 라벨(ko/en)을 그대로 재사용하세요. 여러 주에 걸쳐 같은 주제가 같은 이름으로 이어져야
+  "지속되는 주제"로 추적되므로 중요합니다. 진짜 새로운 주제일 때만 새 라벨을 만드세요.
 - 소제목은 한글 2~5단어로 간결하게. 같은 의미의 영문 버전(2~5단어)도 같이 정하세요.
 - 같은 클러스터로 묶인 글은 전부 동일한 ko/en 쌍을 가져야 합니다.
 
@@ -300,19 +305,29 @@ def build_cluster_stories(client, items):
     return stories
 
 
-def build_clusters(client, items):
+def build_clusters(client, items, prior_labels=None):
     """이번 주 관련 글 전체를 한 번에 보고 일관된 소제목(클러스터)으로 재배정한다.
     글마다 독립적으로 생성된 cluster는 비슷한 주제도 미묘하게 다른 라벨을 얻어 과도하게
-    쪼개지는 문제가 있었음 (ISSUES.md 참고) - 이 배치 재배정으로 대체한다."""
+    쪼개지는 문제가 있었음 (ISSUES.md 참고) - 이 배치 재배정으로 대체한다.
+    prior_labels: {ko: en, ...} - 최근 몇 주간 실제로 쓰인 라벨 (recent_cluster_labels()).
+    이걸 프롬프트에 같이 줘서 같은 주제가 매주 다른 문구로 재배정되는(= /stats "지속되는
+    주제"가 끊기는) 문제를 줄인다."""
     lines = [
         f"- [id={item['id']}] {item['title']}\n  요약: {item['summary']}"
         for item in items
     ]
+    user_content = "\n".join(lines)
+    if prior_labels:
+        label_lines = "\n".join(f"- {ko} / {en}" for ko, en in prior_labels.items())
+        user_content += (
+            "\n\n[최근 몇 주간 쓰인 기존 소제목 목록 (한글 / 영문) - 같은 주제면 재사용할 것]\n"
+            f"{label_lines}"
+        )
     resp = client.messages.create(
         model=DIGEST_MODEL,
         max_tokens=16000,
         system=CLUSTER_SYSTEM,
-        messages=[{"role": "user", "content": "\n".join(lines)}],
+        messages=[{"role": "user", "content": user_content}],
     )
     result = parse_json_response(resp)
     return {int(k): v for k, v in result.get("assignments", {}).items()}
@@ -387,7 +402,8 @@ def main():
         print("헤드라인을 선정할 관련 글이 없습니다.")
         return
 
-    cluster_assignments = build_clusters(client, digest_candidates)
+    prior_labels = recent_cluster_labels(items, {item["id"] for item in digest_candidates})
+    cluster_assignments = build_clusters(client, digest_candidates, prior_labels)
     print(f"\n재클러스터링: {len(set(a['ko'] for a in cluster_assignments.values()))}개 소제목으로 정리")
     for item in digest_candidates:
         assignment = cluster_assignments.get(item["id"])

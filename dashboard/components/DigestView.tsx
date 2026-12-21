@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { pick, t, type Locale } from "@/lib/i18n";
 import { formatWeekRange, getItemsForWeek } from "@/lib/queries";
 import { SCORE_EXPLANATION, getScoreBand } from "@/lib/score";
@@ -134,7 +135,7 @@ export default async function DigestView({
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-neutral-900 text-xs font-semibold text-white dark:bg-neutral-100 dark:text-neutral-900">
                   {index + 1}
                 </span>
-                <div>
+                <div className="min-w-0 flex-1">
                   <a
                     href={item.url}
                     target="_blank"
@@ -152,6 +153,14 @@ export default async function DigestView({
                       {pick(locale, item.insight, item.insight_en)}
                     </p>
                   )}
+                  <div className="mt-2 flex justify-end">
+                    <Link
+                      href={`/newsletter/${digest.week}#item-${item.id}`}
+                      className="rounded-full bg-neutral-100 px-3 py-1 text-xs font-medium text-neutral-600 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700"
+                    >
+                      {t(locale, "viewDetailButton")} →
+                    </Link>
+                  </div>
                 </div>
               </li>
             ))}
@@ -166,6 +175,7 @@ export default async function DigestView({
             categoryInsights={digest.category_insights}
             categoryInsightsEn={digest.category_insights_en}
             locale={locale}
+            week={digest.week}
           />
         </section>
       ) : (

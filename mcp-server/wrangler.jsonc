@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "geo-trend-radar-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    // URL은 비밀값이 아님 (dashboard의 NEXT_PUBLIC_SUPABASE_URL과 동일한 값, 이미 공개 클라이언트에 노출됨).
+    // SUPABASE_ANON_KEY / MCP_API_KEY는 `wrangler secret put`으로 등록 (README 참고).
+    "SUPABASE_URL": "https://npamwrwiegihwqcszjuj.supabase.co"
+  }
+}

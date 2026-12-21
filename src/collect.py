@@ -12,6 +12,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 import feedparser
+import trafilatura
 import yaml
 
 from store import ROOT, count_items, get_last_collected_at, upsert_items
@@ -20,6 +21,10 @@ SOURCES_PATH = ROOT / "sources.yaml"
 KEYWORDS_PATH = ROOT / "keywords.yaml"
 
 RAW_SUMMARY_MAX_LEN = 500  # Supabase 무료 티어 용량 절약 (BUILD-GUIDE.md 운영 체크리스트)
+BODY_TEXT_MAX_LEN = 20000  # 원문 본문 발췌 상한 - 4000자였을 때 실제 수집분의 절반이 이 캡에
+# 걸려 잘려 있었음(상세 브리핑·MCP get_article 원문 모두 영향). trafilatura가 광고/댓글/표를
+# 걸러내므로 상한을 완전히 없애기보다 "사실상 거의 안 잘리는" 선에서 안전장치로 남겨둠.
+BODY_FETCH_TIMEOUT_SECONDS = 10
 FEED_TIMEOUT_SECONDS = 15
 # 고정 N일 창을 쓰면 실행 주기(cron)가 밀리거나 한 번 건너뛰었을 때 그 사이 글이 샌다.
 # 그래서 "지금부터 N일 전"이 아니라 "DB에 실제로 마지막 수집된 시각 이후"를 기준으로 삼는다
@@ -109,6 +114,32 @@ def strip_html(text):
     return TAG_RE.sub("", text or "").strip()
 
 
+def fetch_body_text(url):
+    """threshold를 통과한 기사의 원문 본문을 최대한 추출한다 (trafilatura).
+    요약 품질을 올리는 보조 재료일 뿐이라, 다운로드/파싱 실패나 너무 짧은 결과(광고·안내문만
+    걸린 경우 등)는 전부 조용히 None으로 넘어간다 - summarize.py가 raw_summary로 자동 폴백하니
+    여기서 예외를 띄워 수집 전체를 막을 이유가 없다."""
+    try:
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "Mozilla/5.0 (compatible; GeoTrendRadar/1.0)"}
+        )
+        with urllib.request.urlopen(req, timeout=BODY_FETCH_TIMEOUT_SECONDS) as resp:
+            downloaded = resp.read()
+    except Exception:
+        return None
+
+    try:
+        text = trafilatura.extract(
+            downloaded, url=url, include_comments=False, include_tables=False
+        )
+    except Exception:
+        return None
+
+    if not text or len(text) < 200:
+        return None
+    return text[:BODY_TEXT_MAX_LEN]
+
+
 def score_entry(text, keywords, patterns):
     matched = [kw for kw, pattern in patterns.items() if pattern.search(text)]
     score = sum(keywords[kw] for kw in matched)
@@ -189,6 +220,10 @@ def collect_source(source, keywords, keyword_category, patterns, tier_thresholds
         url_hash = hashlib.sha256(url.encode("utf-8")).hexdigest()
         categories = categorize_all(matched, keyword_category)
 
+        # 커뮤니티(Reddit 등 개인 의견글)는 "기사 본문"이라 할 게 없어 fetch 자체를 스킵한다 -
+        # 뉴스/공식 발표 매체(official·trade)만 대상으로 원문을 더 가져온다.
+        body_text = fetch_body_text(url) if source_type != "community" else None
+
         # summary/cluster/insight/relevant는 일부러 넣지 않는다 (store.upsert_items 참고):
         # 이미 요약된 기존 행이 재수집 시 upsert로 덮어써져 null로 되돌아가는 것을 방지.
         item = {
@@ -203,6 +238,7 @@ def collect_source(source, keywords, keyword_category, patterns, tier_thresholds
             "relevance_score": score,
             "categories": categories,
             "raw_summary": raw_summary_full[:RAW_SUMMARY_MAX_LEN],
+            "body_text": body_text,
         }
         passed_items.append(item)
 

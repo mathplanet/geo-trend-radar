@@ -86,6 +86,7 @@ def fetch_all_items():
 def update_item_summary(
     item_id, summary, cluster, insight, relevant,
     summary_en=None, cluster_en=None, insight_en=None,
+    detail=None, detail_en=None,
 ):
     get_client().table("items").update({
         "summary": summary,
@@ -95,6 +96,8 @@ def update_item_summary(
         "summary_en": summary_en,
         "cluster_en": cluster_en,
         "insight_en": insight_en,
+        "detail": detail,
+        "detail_en": detail_en,
     }).eq("id", item_id).execute()
 
 
@@ -107,14 +110,28 @@ def update_item_cluster(item_id, cluster, cluster_en=None):
 def upsert_digest(
     week, headline_item_ids, overview, category_insights=None, overview_points=None, theme=None,
     overview_en=None, category_insights_en=None, overview_points_en=None, theme_en=None,
+    cluster_stories=None,
 ):
     """week UNIQUE 제약 기반 upsert. 같은 주에 여러 번 실행돼도 digests에 중복 행이 쌓이지 않는다.
     overview_points: [{"text": str, "item_ids": [int, ...]}, ...] - 대시보드가 불릿마다 근거 글
     링크를 보여줄 때 씀. overview(평문)는 이 필드가 없는 예전 소비자를 위한 폴백으로 계속 채움.
     theme: 이번 주를 관통하는 한 문장 요약.
-    *_en: 위 필드들의 영문 버전 (영어 대시보드용)."""
+    *_en: 위 필드들의 영문 버전 (영어 대시보드용).
+    created_at을 매번 현재 시각으로 명시해서 보낸다 - DB 기본값은 최초 insert에만 찍히고
+    기존 행 업데이트(같은 주 재실행)에는 안 바뀌는데, notify_teams.py는 이 값으로 "방금 새로
+    만들어진 다이제스트인지"를 판단한다(FRESHNESS_HOURS). 명시적으로 갱신 안 하면 과거에
+    만들어진 주를 다시 손봐도 오래된 것으로 보여 알림이 조용히 스킵된다 - 대시보드는 이
+    컬럼을 표시에 쓰지 않으므로 "최초 생성 시각"에서 "최근 upsert 시각"으로 의미가 바뀌어도
+    안전하다.
+    cluster_stories: {"<클러스터명(한글)>": {"headline": str, "headline_en": str,
+    "sections": [{"key": str, "heading": str, "heading_en": str, "text": str, "text_en": str,
+    "item_ids": [int, ...]}, ...]}, ...} - 기사 2건 이상인 클러스터를 종합해 쓴 뉴스 기사.
+    key는 무슨 일/확인된 범위/SEO 영향/이번 주 점검 4개 고정 순서(CLUSTER_STORY_SECTION_KEYS)이지만
+    heading은 그 key 이름이 아니라 실제 내용을 요약하는 구체적 소제목이다. category_insights_en과
+    달리 언어별 컬럼을 나누지 않고 각 항목 안에 text/text_en을 같이 담는다(overview_points와 동일 패턴)."""
     get_client().table("digests").upsert({
         "week": week,
+        "created_at": datetime.now(timezone.utc).isoformat(),
         "headline_items": headline_item_ids,
         "overview": overview,
         "category_insights": category_insights or {},
@@ -124,6 +141,7 @@ def upsert_digest(
         "category_insights_en": category_insights_en or {},
         "overview_points_en": overview_points_en or [],
         "theme_en": theme_en,
+        "cluster_stories": cluster_stories or {},
     }, on_conflict="week").execute()
 
 

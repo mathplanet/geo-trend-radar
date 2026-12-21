@@ -37,14 +37,27 @@ function formatDate(ts: string): string {
   });
 }
 
-export default function RequestBoard({ initialRequests }: { initialRequests: RequestItem[] }) {
+export default function RequestBoard({
+  initialRequests,
+  currentUserId,
+  displayName,
+  isAdmin,
+}: {
+  initialRequests: RequestItem[];
+  currentUserId: string;
+  displayName: string;
+  isAdmin: boolean;
+}) {
   const router = useRouter();
   const [requests, setRequests] = useState(initialRequests);
   const [content, setContent] = useState("");
-  const [author, setAuthor] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editContent, setEditContent] = useState("");
+
+  function canEdit(r: RequestItem) {
+    return isAdmin || r.author_id === currentUserId;
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -54,7 +67,12 @@ export default function RequestBoard({ initialRequests }: { initialRequests: Req
     setSubmitting(true);
     const { data, error } = await supabase
       .from("requests")
-      .insert({ content: trimmed, author: author.trim() || null, status: "요청" })
+      .insert({
+        content: trimmed,
+        author: displayName,
+        author_id: currentUserId,
+        status: "요청",
+      })
       .select()
       .single();
     setSubmitting(false);
@@ -111,13 +129,7 @@ export default function RequestBoard({ initialRequests }: { initialRequests: Req
           className="w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-indigo-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
         />
         <div className="flex items-center gap-2">
-          <input
-            type="text"
-            value={author}
-            onChange={(e) => setAuthor(e.target.value)}
-            placeholder="이름(선택)"
-            className="w-40 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-indigo-400 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
-          />
+          <span className="text-sm text-neutral-500 dark:text-neutral-400">{displayName}</span>
           <button
             type="submit"
             disabled={submitting || !content.trim()}
@@ -180,23 +192,27 @@ export default function RequestBoard({ initialRequests }: { initialRequests: Req
                     )}
                     <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-neutral-400 dark:text-neutral-500">
                       <span>
-                        {r.author || "익명"} · {formatDate(r.created_at)}
+                        {r.author || "알수없음"} · {formatDate(r.created_at)}
                       </span>
                       <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => startEdit(r)}
-                          className="hover:text-neutral-600 hover:underline dark:hover:text-neutral-300"
-                        >
-                          수정
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(r.id)}
-                          className="hover:text-red-500 hover:underline"
-                        >
-                          삭제
-                        </button>
+                        {canEdit(r) && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => startEdit(r)}
+                              className="hover:text-neutral-600 hover:underline dark:hover:text-neutral-300"
+                            >
+                              수정
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(r.id)}
+                              className="hover:text-red-500 hover:underline"
+                            >
+                              삭제
+                            </button>
+                          </>
+                        )}
                         <select
                           value={r.status}
                           onChange={(e) =>

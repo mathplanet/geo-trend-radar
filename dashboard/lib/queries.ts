@@ -1,7 +1,54 @@
 import { cache } from "react";
 import { supabase } from "./supabase";
 import type { StatsItem } from "./stats";
-import type { ActiveModel, AiUsageRow, Digest, Item, RequestItem } from "./types";
+import type { ActiveModel, AiUsageRow, Digest, Item } from "./types";
+
+export type GroupedCluster<T extends Item = Item> = {
+  cluster: string | null;
+  cluster_en: string | null;
+  items: T[];
+};
+
+export type CategoryGroup<T extends Item = Item> = {
+  category: string;
+  insight: string | null;
+  insight_en: string | null;
+  clusters: GroupedCluster<T>[];
+};
+
+/** CategoryExplorer.tsx가 화면에서 하는 2단 그룹핑(카테고리 탭 -> cluster 소그룹 ->
+ * 개별 기사 상세)을 다른 화면(뉴스레터 뷰)에서도 재사용하기 위해 뽑아낸 버전. 글 하나가
+ * 카테고리 여러 개에 걸칠 수 있어(categories: string[]) 카테고리별로 따로 필터링 후
+ * 그 안에서 cluster로 나눈다 - mcp-server/src/queries.ts의 groupItemsByCategory와 동일 로직.
+ * 제네릭 T: 호출 쪽이 Item에 필드를 더 붙여서(예: relatedItems) 넘기면 그 타입 그대로 보존된다. */
+export function groupItemsByCategory<T extends Item>(items: T[], digest: Digest): CategoryGroup<T>[] {
+  const categories = new Set<string>();
+  for (const item of items) for (const c of item.categories ?? []) categories.add(c);
+
+  return [...categories].sort().map((category) => {
+    const categoryItems = items.filter((item) => (item.categories ?? []).includes(category));
+
+    const clusterMap = new Map<string, T[]>();
+    for (const item of categoryItems) {
+      const key = item.cluster ?? "__uncategorized__";
+      if (!clusterMap.has(key)) clusterMap.set(key, []);
+      clusterMap.get(key)!.push(item);
+    }
+
+    const clusters: GroupedCluster<T>[] = [...clusterMap.values()].map((clusterItems) => ({
+      cluster: clusterItems[0]?.cluster ?? null,
+      cluster_en: clusterItems[0]?.cluster_en ?? null,
+      items: clusterItems,
+    }));
+
+    return {
+      category,
+      insight: digest.category_insights?.[category] ?? null,
+      insight_en: digest.category_insights_en?.[category] ?? null,
+      clusters,
+    };
+  });
+}
 
 /** ISO 8601 주차 문자열("2026-W29", collect.py의 "%G-W%V"와 동일 규칙)을
  * 해당 주의 [월요일 00:00, 일요일 23:59:59] UTC 범위로 변환한다. */
@@ -133,15 +180,6 @@ export async function getAllItemsForSearch(): Promise<Item[]> {
       .order("id", { ascending: true })
       .range(from, to)
   );
-}
-
-/** '요청' 탭용 전체 요청 목록. 등록/상태변경은 클라이언트(RequestBoard)가 anon 키로 직접 처리. */
-export async function getAllRequests(): Promise<RequestItem[]> {
-  const { data } = await supabase
-    .from("requests")
-    .select("*")
-    .order("created_at", { ascending: false });
-  return data ?? [];
 }
 
 /** 'AI 서비스' 탭용 주간 사용 비중 추이. src/collect_ai_usage.py가 매주 채움. */

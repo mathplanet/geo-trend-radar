@@ -20,11 +20,15 @@ export default function CategoryExplorer({
   categoryInsights,
   categoryInsightsEn,
   locale,
+  week,
 }: {
   items: Item[];
   categoryInsights: Record<string, string> | null;
   categoryInsightsEn?: Record<string, string> | null;
   locale: Locale;
+  /** 뉴스레터(/newsletter/[week])는 모든 주차에 다 있으므로, 각 카드에 그 주차의
+   * 상세 뷰로 가는 "상세 보기" 링크를 띄운다. */
+  week: string;
 }) {
   const [query, setQuery] = useState("");
   const [activeTab, setActiveTab] = useState(ALL_TAB);
@@ -170,7 +174,12 @@ export default function CategoryExplorer({
             </h3>
             <div className="mt-3 space-y-3">
               {clusterItems.map((item) => (
-                <ItemCard key={item.id} item={item} locale={locale} />
+                <ItemCard
+                  key={item.id}
+                  item={item}
+                  locale={locale}
+                  newsletterHref={`/newsletter/${week}#item-${item.id}`}
+                />
               ))}
             </div>
           </section>

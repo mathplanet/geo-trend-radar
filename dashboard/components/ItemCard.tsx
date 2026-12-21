@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { pick, t, type Locale } from "@/lib/i18n";
 import type { Item } from "@/lib/types";
 import BulletList, { parseBulletLines } from "./BulletList";
 import CopyButton from "./CopyButton";
+import FavoriteButton from "./FavoriteButton";
 import AnthropicIcon from "./icons/AnthropicIcon";
 import BingIcon from "./icons/BingIcon";
 import GoogleIcon from "./icons/GoogleIcon";
@@ -69,9 +71,39 @@ function buildCopyText(item: Item, locale: Locale): string {
   return lines.join("\n");
 }
 
-export default function ItemCard({ item, locale = "ko" }: { item: Item; locale?: Locale }) {
+type RelatedRef = { id: number; title: string };
+
+export default function ItemCard({
+  item,
+  locale = "ko",
+  showBodyExcerpt = false,
+  newsletterHref,
+  relatedItems,
+  prevItem,
+  nextItem,
+}: {
+  item: Item;
+  locale?: Locale;
+  /** 뉴스레터(상세) 화면에서만 켜는 옵션 - 다이제스트(CategoryExplorer)는 안 넘기므로
+   * 영향 없음. body_text(수집 단계에서 추출한 원문 발췌)가 있을 때만 실제로 보인다. */
+  showBodyExcerpt?: boolean;
+  /** 다이제스트에서만 넘기는 옵션 - 넘기면 카드 오른쪽 아래에 "상세 보기" 버튼이 생겨
+   * 뉴스레터(/newsletter/[week])의 같은 기사 위치로 이동한다. */
+  newsletterHref?: string;
+  /** 뉴스레터 전용 - 같은 주차 내 matched_keywords가 겹치는(다른 클러스터) 기사들.
+   * showBodyExcerpt가 꺼져있으면(다이제스트) 넘겨도 무시된다. */
+  relatedItems?: RelatedRef[];
+  /** 뉴스레터 전용 - 같은 클러스터 안에서 이 기사 바로 앞/뒤 기사 (없으면 null/undefined). */
+  prevItem?: RelatedRef | null;
+  nextItem?: RelatedRef | null;
+}) {
   const band = getScoreBand(item.relevance_score, locale);
   const summary = pick(locale, item.summary, item.summary_en);
+  const detail = pick(locale, item.detail, item.detail_en);
+  const insight = pick(locale, item.insight, item.insight_en);
+  // 뉴스레터(상세) 화면에서는 요약(summary)과 상세 브리핑(detail)을 따로 나눠 보여주지 않고
+  // 하나로 합쳐서 더 자세한 단일 목록으로 보여준다 - 다이제스트는 summary만 그대로 유지.
+  const displayText = showBodyExcerpt ? [summary, detail].filter(Boolean).join("\n") : summary;
 
   return (
     <article
@@ -106,12 +138,35 @@ export default function ItemCard({ item, locale = "ko" }: { item: Item; locale?:
           )}
           <span>· {formatDate(item.published_at ?? item.collected_at, locale)}</span>
         </p>
-        <CopyButton text={buildCopyText(item, locale)} locale={locale} />
+        <div className="flex shrink-0 items-center gap-1">
+          <FavoriteButton itemId={item.id} />
+          <CopyButton text={buildCopyText(item, locale)} locale={locale} />
+        </div>
       </div>
-      {summary && (
+      {showBodyExcerpt && insight && (
+        <p className="mt-2.5 rounded-lg border-l-2 border-amber-400 bg-amber-50/60 px-3 py-2 text-sm leading-relaxed text-neutral-700 dark:border-amber-500 dark:bg-amber-950/20 dark:text-neutral-300">
+          <span className="font-semibold text-amber-700 dark:text-amber-400">
+            {t(locale, "insightHeading")}
+          </span>{" "}
+          {insight}
+        </p>
+      )}
+      {showBodyExcerpt && item.matched_keywords && item.matched_keywords.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {item.matched_keywords.map((kw) => (
+            <span
+              key={kw}
+              className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400"
+            >
+              {kw}
+            </span>
+          ))}
+        </div>
+      )}
+      {displayText && (
         <>
           <BulletList
-            text={summary}
+            text={displayText}
             className="mt-2.5 text-sm leading-relaxed text-neutral-700 dark:text-neutral-300"
           />
           <a
@@ -125,6 +180,61 @@ export default function ItemCard({ item, locale = "ko" }: { item: Item; locale?:
               : `${item.source ?? "출처 미상"}에서 원문 보기 ↗`}
           </a>
         </>
+      )}
+      {newsletterHref && !showBodyExcerpt && (
+        <div className="mt-2.5 flex justify-end">
+          <Link
+            href={newsletterHref}
+            className="rounded-full bg-neutral-100 px-3 py-1 text-xs font-medium text-neutral-600 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700"
+          >
+            {t(locale, "viewDetailButton")} →
+          </Link>
+        </div>
+      )}
+      {showBodyExcerpt && relatedItems && relatedItems.length > 0 && (
+        <div className="mt-3 border-t border-neutral-100 pt-2.5 dark:border-neutral-800">
+          <p className="text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
+            {t(locale, "relatedItemsHeading")}
+          </p>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {relatedItems.map((ref) => (
+              <a
+                key={ref.id}
+                href={`#item-${ref.id}`}
+                className="max-w-[220px] truncate rounded-full bg-neutral-100 px-2.5 py-1 text-xs text-neutral-600 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700"
+                title={ref.title}
+              >
+                {ref.title}
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
+      {showBodyExcerpt && (prevItem || nextItem) && (
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-neutral-100 pt-2.5 text-xs dark:border-neutral-800">
+          {prevItem ? (
+            <a
+              href={`#item-${prevItem.id}`}
+              className="max-w-[48%] truncate text-neutral-500 underline-offset-2 hover:text-neutral-700 hover:underline dark:text-neutral-400 dark:hover:text-neutral-200"
+              title={prevItem.title}
+            >
+              ← {prevItem.title}
+            </a>
+          ) : (
+            <span />
+          )}
+          {nextItem ? (
+            <a
+              href={`#item-${nextItem.id}`}
+              className="max-w-[48%] truncate text-right text-neutral-500 underline-offset-2 hover:text-neutral-700 hover:underline dark:text-neutral-400 dark:hover:text-neutral-200"
+              title={nextItem.title}
+            >
+              {nextItem.title} →
+            </a>
+          ) : (
+            <span />
+          )}
+        </div>
       )}
     </article>
   );

@@ -301,11 +301,44 @@ create index items_categories_idx on items using gin (categories);
 create table requests (
   id         bigint generated always as identity primary key,
   content    text not null,
-  author     text,                                 -- 작성자 이름(선택, 익명 허용)
+  author     text,                                 -- 작성 시점 표시 이름 스냅샷 (렌더링용)
+  author_id  uuid references auth.users(id),        -- 소유자 (null = 계정 시스템 도입 전 과거 글)
   status     text not null default '요청'
              check (status in ('요청', '진행 중', '완료')),
   created_at timestamptz default now()
 );
+
+create table profiles (
+  id              uuid primary key references auth.users(id) on delete cascade,
+  email           text not null,
+  display_name    text,
+  status          text not null default 'pending'
+                  check (status in ('pending', 'approved', 'rejected')),
+  role            text not null default 'user'
+                  check (role in ('user', 'admin')),
+  created_at      timestamptz not null default now(),
+  chat_cleared_at timestamptz                         -- 이 시각 이후 chat_messages만 본인 화면/모델 맥락에 노출 (관리자 열람엔 영향 없음)
+);
+
+create table chat_messages (
+  id         bigint generated always as identity primary key,
+  user_id    uuid not null references auth.users(id) on delete cascade,
+  role       text not null check (role in ('user', 'assistant')),
+  content    text not null,
+  sources    jsonb,                                 -- assistant 턴의 근거 기사 스냅샷 (id/title/source/url/published_at)
+  created_at timestamptz not null default now()
+);
+
+create table favorites (
+  user_id    uuid not null references auth.users(id) on delete cascade,
+  item_id    bigint not null references items(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, item_id)
+);
+-- 로그인 사용자가 다이제스트/검색의 ItemCard에서 별표시한 기사. RLS는 본인
+-- 행만 select/insert/delete (requests/chat_messages 안 → is_approved()
+-- 체크는 insert에만 - 열람/삭제는 승인 여부와 무관하게 본인 것만 허용).
+-- /mypage가 이 테이블과 items를 조인해서 즐겨찾기 목록을 보여줌.
 
 create table ai_usage (
   id           bigint generated always as identity primary key,
@@ -335,16 +368,54 @@ create table ai_active_models (
 > (`for select using (true)`)을 추가해야 대시보드(anon 키)가 조회할 수 있다. 자세한 사연은
 > [`ISSUES.md`](./ISSUES.md) 3단계 항목 참고.
 >
-> **`requests`는 예외적으로 anon 쓰기(수정·삭제 포함)까지 전부 허용**한다 (12명 규모 사내 도구,
-> 신뢰 기반 - 인증 없이 대시보드에서 누구나 요청을 등록·수정·삭제하고 상태를 바꿀 수 있게 하는
-> 게 목적. 남용 리스크보다 인증 붙이는 복잡도가 더 크다고 판단):
+> **2026-12: 챗봇 + `/requests`에 계정 시스템 도입** (`dashboard/supabase/migrations/0001_profiles_and_requests_auth.sql`
+> 참고). `requests`는 더 이상 anon 전면 개방이 아니다 - Supabase Auth(이메일+비밀번호) 가입 ->
+> 관리자가 `/admin`에서 승인(`profiles.status = 'approved'`)해야 `/requests`·`/chatbot`을 쓸 수
+> 있다. 다이제스트/통계/AI사용량/검색 등 나머지 라우트는 그대로 로그인 없이 공개:
 > ```sql
 > alter table requests enable row level security;
-> create policy "requests_select_anon" on requests for select using (true);
-> create policy "requests_insert_anon" on requests for insert with check (true);
-> create policy "requests_update_anon" on requests for update using (true) with check (true);
-> create policy "requests_delete_anon" on requests for delete using (true);
+> create policy "requests_select_approved" on requests for select using (is_approved());
+> create policy "requests_insert_approved_own" on requests
+>   for insert with check (is_approved() and author_id = auth.uid());
+> create policy "requests_update_own_or_admin" on requests
+>   for update using (is_approved() and (author_id = auth.uid() or is_admin()))
+>   with check (is_approved() and (author_id = auth.uid() or is_admin()));
+> create policy "requests_delete_own_or_admin" on requests
+>   for delete using (is_approved() and (author_id = auth.uid() or is_admin()));
 > ```
+> `is_admin()`/`is_approved()`는 `profiles`를 조회하는 `security definer` 헬퍼 함수 (RLS 재귀
+> 방지용). `profiles`는 가입 시 트리거(`handle_new_user`)로 자동 생성되고, `select`는 본인 행
+> 또는 관리자만, `update`는 관리자만 가능 (self-service 프로필 수정 UI는 없음). `service_role`
+> 키는 이 기능 전체에서 쓰지 않음 - 관리자 승인도 관리자 본인 세션 + RLS로 처리.
+> 마이그레이션 이전의 익명 글(`author_id is null`)은 관리자만 수정/삭제 가능.
+>
+> **챗봇 대화 저장** (`dashboard/supabase/migrations/0002_chat_messages.sql`): 사용자별 단일
+> 연속 히스토리를 `chat_messages`에 쌓는다. `/api/chat`은 매 요청마다 본인의 최근
+> `HISTORY_LIMIT`(20행 = 10턴)개를 불러와 모델에 맥락으로 함께 보내고, 답변 후 user/assistant
+> 두 행을 새로 insert - 그래서 후속 질문("그중 A에 대해 더 자세히")이 이전 맥락을 기억한다.
+> RLS는 본인 행 또는 관리자만 select, 본인 명의로만(그리고 승인된 사용자만) insert 가능하고
+> update/delete 정책은 없다 (불변 로그, 수정/삭제 UI 자체가 없음).
+>
+> **대화 초기화** (`0003_chat_history_reset.sql`): 사용자가 "대화 초기화"를 누르면 행을
+> 지우는 대신 `profiles.chat_cleared_at`에 현재 시각만 기록한다. 본인 화면(`/chatbot`)과
+> 모델 맥락(`/api/chat`의 히스토리 조회) 모두 `chat_cleared_at` 이후 행만 보여주지만,
+> `/admin/chats/[id]`는 이 필터를 적용하지 않아 관리자는 초기화 이전 기록도 계속 열람
+> 가능 (의도된 동작 - 감사 기록 보존). `profiles`는 role/status 때문에 본인 update
+> 정책을 열어두지 않으므로, `chat_cleared_at` 한 컬럼만 건드리는 `security definer`
+> 함수(`reset_my_chat_history()`)로 좁혀서 내준다.
+> ```sql
+> create policy "chat_messages_select_own_or_admin" on chat_messages
+>   for select using (user_id = auth.uid() or is_admin());
+> create policy "chat_messages_insert_own" on chat_messages
+>   for insert with check (is_approved() and user_id = auth.uid());
+> ```
+>
+> **인증 게이트는 중앙 Proxy가 아니라 각 페이지/라우트가 직접 수행한다.** Next.js 16의
+> `proxy.ts`(구 middleware)는 Node.js 런타임 전용이고, `@opennextjs/cloudflare@1.20.1`은
+> Node.js 미들웨어를 지원하지 않는다 (`npm run cf:preview` 시 "Node.js middleware is not
+> currently supported" 빌드 에러로 직접 확인됨). 그래서 `/requests`, `/chatbot`, `/admin`
+> 페이지와 `/api/chat` 라우트가 각자 `lib/auth.ts`의 `getSessionProfile()`로 세션/승인
+> 상태를 조회하고 직접 리다이렉트/에러 응답을 처리한다.
 >
 > **`ai_usage`/`ai_active_models`는 `items`/`digests`와 동일하게 읽기만 공개**한다 (쓰기는
 > `src/collect_ai_usage.py`가 매주 service_role로만):

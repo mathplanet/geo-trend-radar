@@ -3,3 +3,4 @@ PyYAML
 anthropic
 supabase
 python-dotenv
+trafilatura

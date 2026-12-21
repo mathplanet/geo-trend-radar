@@ -2,8 +2,8 @@ name: Publish
 
 on:
   schedule:
-    # 주 1회 월요일 08:00 KST = 일요일 23:00 UTC (REQUIREMENTS.md D-4)
-    - cron: "0 23 * * 0"
+    # 주 1회 월요일 09:00 KST = 월요일 00:00 UTC
+    - cron: "0 0 * * 1"
   workflow_dispatch:
 
 jobs:
@@ -23,12 +23,6 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-
-      - run: python src/notify_teams.py
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
 
       - run: python src/collect_ai_usage.py
         env:
